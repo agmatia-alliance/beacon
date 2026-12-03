@@ -6,5 +6,5 @@ sys_includes = ["stdint.h", "stdbool.h", "stddef.h"]
 autogen_warning = "/* Автоматично згенеровано cbindgen. Не редагувати вручну. */"
 tab_width = 4
 
-[export]
-include = ["BeaconHandle", "CTelemetrySettings"]
+#[export]
+#include = ["BeaconHandle", "CTelemetrySettings"]

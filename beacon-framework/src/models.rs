@@ -1,13 +1,5 @@
-use crate::config::TelemetryConfig;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct CrashRecord {
-    pub location: String,
-    pub message: String,
-    pub backtrace: String,
-}
 
 pub(crate) enum BeaconCommand {
     Handshake {
@@ -30,56 +22,47 @@ pub(crate) enum BeaconCommand {
     Shutdown,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct EnvSnapshot {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CrashRecord {
+    pub timestamp_ms: u64,
+    pub message: String,
+    pub location: Option<String>,
+    pub backtrace: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct EnvironmentPayload {
     pub app_version: String,
     pub os: String,
     pub arch: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct EventItem {
+#[derive(Debug, Serialize)]
+pub(crate) struct EventPayload {
     pub category: String,
     pub name: String,
     pub timestamp_ms: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct MetricItem {
+#[derive(Debug, Serialize)]
+pub(crate) struct MetricPayload {
     pub key: String,
     pub value: f64,
     pub timestamp_ms: u64,
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct TelemetryPayload {
+pub(crate) struct TelemetryBatch {
     pub schema_version: u8,
-    pub app: String,
+    pub app_name: String,
     pub anonymous_id: String,
+    pub sent_at_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub env: Option<EnvSnapshot>,
+    pub environment: Option<EnvironmentPayload>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub events: Vec<EventItem>,
+    pub events: Vec<EventPayload>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub metrics: Vec<MetricItem>,
+    pub metrics: Vec<MetricPayload>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub crashes: Vec<CrashRecord>,
-}
-
-impl TelemetryPayload {
-    pub fn new(app_name: &str, cfg: &TelemetryConfig) -> Self {
-        Self {
-            schema_version: 1,
-            app: app_name.to_string(),
-            anonymous_id: cfg.general.anonymous_id.clone(),
-            env: None,
-            events: Vec::new(),
-            metrics: Vec::new(),
-            crashes: Vec::new(),
-        }
-    }
-
-    pub fn item_count(&self) -> usize {
-        self.events.len() + self.metrics.len() + self.crashes.len()
-    }
 }

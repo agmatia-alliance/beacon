@@ -92,17 +92,17 @@ impl Beacon {
     }
 
     pub fn open_settings_ui(&self) -> Result<(), BeaconError> {
-        // #[cfg(feature = "stock-ui")]
-        // {
-        //     self.inner
-        //         .open_settings_ui()
-        //         .map_err(BeaconError::OperationFailed)
-        // }
-        // #[cfg(not(feature = "stock-ui"))]
-        // {
+        #[cfg(feature = "stock-ui")]
+        {
+            self.inner
+                .open_settings_ui()
+                .map_err(BeaconError::OperationFailed)
+        }
+        #[cfg(not(feature = "stock-ui"))]
+        {
             Err(BeaconError::OperationFailed(
                 "Бібліотеку зібрано без підтримки stock-ui".to_string(),
             ))
-        // }
+        }
     }
 }

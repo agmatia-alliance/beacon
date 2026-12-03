@@ -180,19 +180,10 @@ pub unsafe extern "C" fn beacon_open_settings_ui(handle: *const BeaconHandle) ->
     if handle.is_null() {
         return false;
     }
-
-    // #[cfg(feature = "stock-ui")]
-    // {
-    //     catch_unwind(AssertUnwindSafe(|| {
-    //         unsafe { &(*handle).0 }.open_settings_ui().is_ok()
-    //     }))
-    //         .unwrap_or(false)
-    // }
-    //
-    // #[cfg(not(feature = "stock-ui"))]
-    // {
-        false
-    // }
+    catch_unwind(AssertUnwindSafe(|| {
+        unsafe { &(*handle).0 }.open_settings_ui().is_ok()
+    }))
+        .unwrap_or(false)
 }
 
 /// Звільняє пам'ять рядка, повернутого функціями `beacon_*`

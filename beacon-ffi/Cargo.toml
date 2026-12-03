@@ -5,17 +5,21 @@ edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "beacon_framework"
+name = "agmatia_beacon"
 crate-type = ["cdylib", "staticlib"]
 
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
 [features]
-#default = ["stock-ui"]
-#stock-ui = ["beacon-framework/stock-ui"]
+default = ["stock-ui"]
+stock-ui = ["beacon-framework/stock-ui"]
 
 [dependencies]
 beacon-framework = { path = "../beacon-framework" }
-uniffi = { version = "0.28" }
+uniffi = { version = "0.28", features = ["cli"] }
 thiserror = "2.0"
 
 [build-dependencies]
-cbindgen = "0.27"
+cbindgen = "0.28"

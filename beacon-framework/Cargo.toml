@@ -8,7 +8,7 @@ license.workspace = true
 default = ["http", "crash-hook"]
 http = ["dep:ureq"]
 crash-hook = []
-stock-ui = ["dep:eframe", "dep:egui"]
+stock-ui = ["dep:eframe", "dep:egui", "dep:raw-window-handle"]
 
 [dependencies]
 crossbeam-queue = { workspace = true }
@@ -17,7 +17,8 @@ serde_json = { workspace = true }
 toml = "0.8"
 uuid = { version = "1.11", features = ["v4"] }
 dirs = "6.0"
+ureq = { version = "*", optional = true }
 
-ureq = { version = "2.12", features = ["json"], optional = true }
-eframe = { version = "0.30", default-features = false, features = ["glow"], optional = true }
+eframe = { version = "0.30", default-features = false, features = ["glow", "wayland", "x11"], optional = true }
 egui = { version = "0.30", optional = true }
+raw-window-handle = { version = "0.6", optional = true }

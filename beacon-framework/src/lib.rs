@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const QUEUE_CAPACITY: usize = 512;
@@ -73,7 +73,11 @@ impl BeaconClient {
         });
 
         let worker = worker::spawn_worker(app_name.clone(), cfg, Arc::clone(&inner));
-        Self { app_name, inner, worker }
+        Self {
+            app_name,
+            inner,
+            worker: Some(worker),
+        }
     }
 
     #[inline]
@@ -129,10 +133,16 @@ impl BeaconClient {
         config::read_last_payload(&self.app_name)
     }
 
-    // #[cfg(feature = "stock-ui")]
-    // pub fn open_settings_ui(&self) -> Result<(), String> {
-    //     // ui::open_settings_window(&self.app_name, std::sync::Arc::clone(&self.inner))
-    // }
+    pub fn open_settings_ui(&self) -> Result<(), String> {
+        #[cfg(feature = "stock-ui")]
+        {
+            ui::open_settings_window(&self.app_name, Arc::clone(&self.inner))
+        }
+        #[cfg(not(feature = "stock-ui"))]
+        {
+            Err("Бібліотеку зібрано без фічі stock-ui".to_string())
+        }
+    }
 }
 
 impl Drop for BeaconClient {

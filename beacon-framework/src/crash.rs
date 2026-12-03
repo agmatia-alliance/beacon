@@ -23,9 +23,10 @@ pub(crate) fn install_panic_hook(app_name: String) {
 
         let raw_bt = std::backtrace::Backtrace::force_capture().to_string();
         let record = CrashRecord {
-            location,
-            message: sanitize_path(&message),
-            backtrace: sanitize_path(&raw_bt),
+            timestamp_ms: crate::now_ms(),
+            message,
+            location: Some(location),
+            backtrace: Some(sanitize_path(&raw_bt)),
         };
 
         if let Ok(json) = serde_json::to_string(&record) {
