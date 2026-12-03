@@ -1,0 +1,21 @@
+[package]
+name = "beacon-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "beacon_framework"
+crate-type = ["cdylib", "staticlib"]
+
+[features]
+#default = ["stock-ui"]
+#stock-ui = ["beacon-framework/stock-ui"]
+
+[dependencies]
+beacon-framework = { path = "../beacon-framework" }
+uniffi = { version = "0.28" }
+thiserror = "2.0"
+
+[build-dependencies]
+cbindgen = "0.27"

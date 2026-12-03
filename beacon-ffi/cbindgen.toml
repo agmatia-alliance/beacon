@@ -1,0 +1,10 @@
+language = "C"
+cpp_compat = true
+include_guard = "AGMATIA_BEACON_H"
+no_includes = true
+sys_includes = ["stdint.h", "stdbool.h", "stddef.h"]
+autogen_warning = "/* Автоматично згенеровано cbindgen. Не редагувати вручну. */"
+tab_width = 4
+
+[export]
+include = ["BeaconHandle", "CTelemetrySettings"]
