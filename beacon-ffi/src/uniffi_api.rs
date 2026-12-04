@@ -1,4 +1,4 @@
-use beacon_framework::{BeaconClient, BeaconOptions};
+use agmatia_beacon::{BeaconClient, BeaconOptions};
 use std::borrow::Cow;
 use std::sync::Arc;
 
