@@ -57,6 +57,7 @@ pub(crate) struct TelemetryBatch {
     pub schema_version: u8,
     pub app_name: String,
     pub anonymous_id: String,
+    pub session_id: String,
     pub sent_at_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment: Option<EnvironmentPayload>,

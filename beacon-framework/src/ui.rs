@@ -1,5 +1,6 @@
 use crate::config::{
-    read_last_payload, read_settings_view, rotate_anonymous_id, update_collection, update_enabled,
+    read_last_payload, read_settings_view, rotate_anonymous_id, submit_consent_choice,
+    update_collection, update_enabled,
 };
 use crate::models::BeaconCommand;
 use crate::{BeaconInner, TelemetrySettingsView};
@@ -8,6 +9,175 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 const BG_COLOR: Color32 = Color32::from_rgb(18, 18, 20);
+
+pub(crate) fn open_consent_window(
+    app_name: &str,
+    inner: Arc<BeaconInner>,
+) -> Result<(), String> {
+    let settings = read_settings_view(app_name).map_err(|e| e.to_string())?;
+
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(format!("Data Sharing — {app_name}"))
+        .with_inner_size([460.0, 390.0])
+        .with_resizable(false);
+
+    #[cfg(target_os = "macos")]
+    {
+        viewport = viewport
+            .with_fullsize_content_view(true)
+            .with_title_shown(false);
+    }
+
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+
+    let app_title = app_name.to_string();
+    eframe::run_native(
+        "Agmatia Beacon Data Sharing",
+        options,
+        Box::new(move |cc| {
+            apply_monochrome_theme(&cc.egui_ctx);
+
+            #[cfg(target_os = "windows")]
+            apply_windows_titlebar_color(cc, BG_COLOR);
+
+            Ok(Box::new(BeaconConsentApp {
+                app_name: app_title,
+                inner,
+                crash_reports: settings.crash_reports,
+                environment: settings.environment,
+                metrics: settings.metrics,
+                anonymous_id: settings.anonymous_id,
+                decided: false,
+            }))
+        }),
+    )
+    .map_err(|e| e.to_string())
+}
+
+struct BeaconConsentApp {
+    app_name: String,
+    inner: Arc<BeaconInner>,
+    crash_reports: bool,
+    environment: bool,
+    metrics: bool,
+    anonymous_id: String,
+    decided: bool,
+}
+
+impl BeaconConsentApp {
+    fn commit_choice(&mut self, ctx: &egui::Context, enabled: bool) {
+        if let Ok(allowed) = submit_consent_choice(
+            &self.app_name,
+            enabled,
+            self.crash_reports,
+            self.environment,
+            self.metrics,
+        ) {
+            self.inner.active.store(allowed, Ordering::Release);
+            let _ = self.inner.queue.push(BeaconCommand::ReloadConfig);
+        }
+        self.decided = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+}
+
+impl Drop for BeaconConsentApp {
+    fn drop(&mut self) {
+        if !self.decided
+            && let Ok(allowed) = submit_consent_choice(
+                &self.app_name,
+                false,
+                self.crash_reports,
+                self.environment,
+                self.metrics,
+            )
+        {
+            self.inner.active.store(allowed, Ordering::Release);
+            let _ = self.inner.queue.push(BeaconCommand::ReloadConfig);
+        }
+    }
+}
+
+impl eframe::App for BeaconConsentApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+
+            #[cfg(target_os = "macos")]
+            ui.add_space(22.0);
+
+            ui.heading(format!("Help improve {}", self.app_name));
+            ui.label(
+                RichText::new(
+                    "Allow Agmatia to collect anonymous usage statistics, performance timings, and sanitized panic reports. No personal files, project names, or hardware identifiers are ever collected.",
+                )
+                .color(Color32::from_gray(180)),
+            );
+
+            ui.separator();
+
+            egui::CollapsingHeader::new("Configure shared data categories")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.checkbox(
+                        &mut self.crash_reports,
+                        "Crash reports (sanitized panic traces)",
+                    );
+                    ui.checkbox(
+                        &mut self.environment,
+                        "Environment (OS, CPU architecture, app version)",
+                    );
+                    ui.checkbox(
+                        &mut self.metrics,
+                        "Performance metrics and feature usage events",
+                    );
+
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Anonymous ID:")
+                                .color(Color32::from_gray(150))
+                                .small(),
+                        );
+                        ui.label(
+                            RichText::new(&self.anonymous_id)
+                                .family(FontFamily::Monospace)
+                                .color(Color32::from_gray(190))
+                                .small(),
+                        );
+                    });
+                });
+
+            ui.label(
+                RichText::new(
+                    "You can change these settings or inspect the exact JSON payload at any time.",
+                )
+                .color(Color32::from_gray(145))
+                .small(),
+            );
+
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
+                ui.horizontal(|ui| {
+                    let send_btn = egui::Button::new(
+                        RichText::new("Send Anonymous Statistics").color(Color32::WHITE),
+                    )
+                    .fill(Color32::from_rgb(56, 56, 64));
+
+                    if ui.add(send_btn).clicked() {
+                        self.commit_choice(ctx, true);
+                    }
+
+                    if ui.button("Don't Send").clicked() {
+                        self.commit_choice(ctx, false);
+                    }
+                });
+            });
+        });
+    }
+}
 
 pub(crate) fn open_settings_window(
     app_name: &str,
@@ -55,7 +225,7 @@ pub(crate) fn open_settings_window(
             }))
         }),
     )
-        .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())
 }
 
 struct BeaconSettingsApp {
@@ -79,7 +249,7 @@ impl eframe::App for BeaconSettingsApp {
                 RichText::new(
                     "Data is collected strictly with your consent, without hardware fingerprinting or file access.",
                 )
-                    .color(Color32::from_gray(170)),
+                .color(Color32::from_gray(170)),
             );
 
             ui.separator();
@@ -127,11 +297,11 @@ impl eframe::App for BeaconSettingsApp {
 
                     if changed
                         && update_collection(
-                        &self.app_name,
-                        self.settings.crash_reports,
-                        self.settings.environment,
-                        self.settings.metrics,
-                    )
+                            &self.app_name,
+                            self.settings.crash_reports,
+                            self.settings.environment,
+                            self.settings.metrics,
+                        )
                         .is_ok()
                     {
                         let _ = self.inner.queue.push(BeaconCommand::ReloadConfig);

@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "agmatia-beacon"
-version = "0.1.1"
+version = "0.1.2"
 description = "Python bindings for Agmatia Beacon telemetry framework"
 readme = "../README.md"
 license = { text = "MIT OR Apache-2.0" }

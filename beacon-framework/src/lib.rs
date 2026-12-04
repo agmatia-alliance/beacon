@@ -1,22 +1,6 @@
 //! # Agmatia Beacon
 //!
 //! Lightweight, privacy-first telemetry and sanitized crash-reporting framework.
-//!
-//! ## Example
-//!
-//! ```no_run
-//! use agmatia_beacon::{BeaconClient, BeaconOptions};
-//! use std::borrow::Cow;
-//!
-//! let beacon = BeaconClient::init(BeaconOptions {
-//!     app_name: Cow::Borrowed("my-app"),
-//!     app_version: Cow::Borrowed("0.1.0"),
-//!     custom_endpoint: None,
-//! });
-//!
-//! beacon.record_event("session", "started");
-//! beacon.record_metric("startup_ms", 18.4);
-//! ```
 
 pub mod config;
 mod crash;
@@ -30,10 +14,11 @@ use crossbeam_queue::ArrayQueue;
 use models::BeaconCommand;
 use std::borrow::Cow;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
 
 const QUEUE_CAPACITY: usize = 512;
 
@@ -46,6 +31,7 @@ pub struct BeaconOptions {
 #[derive(Debug, Clone)]
 pub struct TelemetrySettingsView {
     pub enabled: bool,
+    pub consent_prompted: bool,
     pub blocked_by_dnt: bool,
     pub anonymous_id: String,
     pub crash_reports: bool,
@@ -61,6 +47,7 @@ pub(crate) struct BeaconInner {
 
 pub struct BeaconClient {
     app_name: String,
+    session_id: String,
     inner: Arc<BeaconInner>,
     worker: Option<JoinHandle<()>>,
 }
@@ -68,6 +55,7 @@ pub struct BeaconClient {
 impl BeaconClient {
     pub fn init(options: BeaconOptions) -> Self {
         let app_name = options.app_name.into_owned();
+        let session_id = Uuid::new_v4().to_string();
         let mut cfg = TelemetryConfig::load_or_create(&app_name).unwrap_or_default();
         if let Some(ep) = options.custom_endpoint {
             cfg.transport.endpoint = ep;
@@ -92,12 +80,23 @@ impl BeaconClient {
             arch: std::env::consts::ARCH,
         });
 
-        let worker = worker::spawn_worker(app_name.clone(), cfg, Arc::clone(&inner));
+        let worker = worker::spawn_worker(
+            app_name.clone(),
+            session_id.clone(),
+            cfg,
+            Arc::clone(&inner),
+        );
         Self {
             app_name,
+            session_id,
             inner,
             worker: Some(worker),
         }
+    }
+
+    #[inline]
+    pub fn session_id(&self) -> &str {
+        &self.session_id
     }
 
     #[inline]
@@ -127,10 +126,51 @@ impl BeaconClient {
     }
 
     #[inline]
+    pub fn timer(&self, key: impl Into<Cow<'static, str>>) -> MetricTimer<'_> {
+        MetricTimer {
+            client: self,
+            key: Some(key.into()),
+            start: Instant::now(),
+        }
+    }
+
+    pub fn flush_samples(&self, prefix: &str, acc: &mut SampleAccumulator) {
+        if let Some(summary) = acc.take_summary() {
+            self.record_metric(format!("{prefix}_avg"), summary.avg);
+            self.record_metric(format!("{prefix}_peak"), summary.max);
+        }
+    }
+
+    pub fn flush_atomic_samples(&self, prefix: &str, acc: &AtomicSampleAccumulator) {
+        if let Some(summary) = acc.take_summary() {
+            self.record_metric(format!("{prefix}_avg"), summary.avg);
+            self.record_metric(format!("{prefix}_peak"), summary.max);
+        }
+    }
+
+    #[inline]
     pub fn flush(&self) {
         if self.inner.active.load(Ordering::Relaxed) {
             let _ = self.inner.queue.push(BeaconCommand::Flush);
         }
+    }
+
+    pub fn needs_consent_prompt(&self) -> bool {
+        config::should_prompt_consent(&self.app_name)
+    }
+
+    pub fn submit_consent(
+        &self,
+        enabled: bool,
+        crash: bool,
+        env: bool,
+        metrics: bool,
+    ) -> io::Result<()> {
+        let allowed =
+            config::submit_consent_choice(&self.app_name, enabled, crash, env, metrics)?;
+        self.inner.active.store(allowed, Ordering::Release);
+        let _ = self.inner.queue.push(BeaconCommand::ReloadConfig);
+        Ok(())
     }
 
     pub fn settings(&self) -> io::Result<TelemetrySettingsView> {
@@ -167,7 +207,22 @@ impl BeaconClient {
         }
         #[cfg(not(feature = "stock-ui"))]
         {
-            Err("Library was build without stock-ui feature".to_string())
+            Err("Library was built without stock-ui feature".to_string())
+        }
+    }
+
+    pub fn open_consent_ui_if_needed(&self) -> Result<bool, String> {
+        if !self.needs_consent_prompt() {
+            return Ok(false);
+        }
+        #[cfg(feature = "stock-ui")]
+        {
+            ui::open_consent_window(&self.app_name, Arc::clone(&self.inner))?;
+            Ok(true)
+        }
+        #[cfg(not(feature = "stock-ui"))]
+        {
+            Err("Library was built without stock-ui feature".to_string())
         }
     }
 }
@@ -179,6 +234,173 @@ impl Drop for BeaconClient {
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
+    }
+}
+
+pub struct MetricTimer<'a> {
+    client: &'a BeaconClient,
+    key: Option<Cow<'static, str>>,
+    start: Instant,
+}
+
+impl MetricTimer<'_> {
+    #[inline]
+    pub fn cancel(mut self) {
+        self.key = None;
+    }
+}
+
+impl Drop for MetricTimer<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            let elapsed_ms = self.start.elapsed().as_secs_f64() * 1000.0;
+            self.client.record_metric(key, elapsed_ms);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SampleSummary {
+    pub count: u32,
+    pub min: f64,
+    pub max: f64,
+    pub avg: f64,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct SampleAccumulator {
+    count: u32,
+    sum: f64,
+    min: f64,
+    max: f64,
+}
+
+impl SampleAccumulator {
+    pub const fn new() -> Self {
+        Self {
+            count: 0,
+            sum: 0.0,
+            min: f64::INFINITY,
+            max: f64::NEG_INFINITY,
+        }
+    }
+
+    #[inline]
+    pub fn push(&mut self, value: f64) {
+        if !value.is_finite() {
+            return;
+        }
+        if self.count == 0 {
+            self.min = value;
+            self.max = value;
+        } else {
+            if value < self.min {
+                self.min = value;
+            }
+            if value > self.max {
+                self.max = value;
+            }
+        }
+        self.sum += value;
+        self.count = self.count.saturating_add(1);
+    }
+
+    pub fn take_summary(&mut self) -> Option<SampleSummary> {
+        if self.count == 0 {
+            return None;
+        }
+        let summary = SampleSummary {
+            count: self.count,
+            min: self.min,
+            max: self.max,
+            avg: self.sum / f64::from(self.count),
+        };
+        *self = Self::new();
+        Some(summary)
+    }
+}
+
+pub struct AtomicSampleAccumulator {
+    count: AtomicU32,
+    sum_bits: AtomicU64,
+    min_bits: AtomicU64,
+    max_bits: AtomicU64,
+}
+
+impl Default for AtomicSampleAccumulator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AtomicSampleAccumulator {
+    pub const fn new() -> Self {
+        Self {
+            count: AtomicU32::new(0),
+            sum_bits: AtomicU64::new(0.0_f64.to_bits()),
+            min_bits: AtomicU64::new(f64::INFINITY.to_bits()),
+            max_bits: AtomicU64::new(f64::NEG_INFINITY.to_bits()),
+        }
+    }
+
+    #[inline]
+    pub fn push(&self, value: f64) {
+        if !value.is_finite() {
+            return;
+        }
+
+        let _ = self
+            .sum_bits
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |bits| {
+                Some((f64::from_bits(bits) + value).to_bits())
+            });
+
+        let _ = self
+            .min_bits
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |bits| {
+                let cur = f64::from_bits(bits);
+                if value < cur {
+                    Some(value.to_bits())
+                } else {
+                    None
+                }
+            });
+
+        let _ = self
+            .max_bits
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |bits| {
+                let cur = f64::from_bits(bits);
+                if value > cur {
+                    Some(value.to_bits())
+                } else {
+                    None
+                }
+            });
+
+        self.count.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn take_summary(&self) -> Option<SampleSummary> {
+        let count = self.count.swap(0, Ordering::AcqRel);
+        if count == 0 {
+            return None;
+        }
+        let sum = f64::from_bits(self.sum_bits.swap(0.0_f64.to_bits(), Ordering::Relaxed));
+        let min = f64::from_bits(
+            self.min_bits
+                .swap(f64::INFINITY.to_bits(), Ordering::Relaxed),
+        );
+        let max = f64::from_bits(
+            self.max_bits
+                .swap(f64::NEG_INFINITY.to_bits(), Ordering::Relaxed),
+        );
+
+        Some(SampleSummary {
+            count,
+            min,
+            max,
+            avg: sum / f64::from(count),
+        })
     }
 }
 

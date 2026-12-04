@@ -2,6 +2,12 @@
 
 Lightweight, privacy-first, modular telemetry and crash-reporting framework for native applications. Built under the **Agmatia Alliance** principles: *Simplicity, Universality, Need*.
 
+[![Release](https://img.shields.io/github/actions/workflow/status/agmatia-alliance/beacon/release.yml?style=flat-square&label=release&labelColor=121214&color=2c2c32)](https://github.com/agmatia-alliance/beacon/actions/workflows/release.yml)
+[![Crates.io](https://img.shields.io/crates/v/agmatia-beacon?style=flat-square&label=crates.io&labelColor=121214&color=2c2c32)](https://crates.io/crates/agmatia-beacon)
+[![PyPI](https://img.shields.io/pypi/v/agmatia-beacon?style=flat-square&label=pypi&labelColor=121214&color=2c2c32)](https://pypi.org/project/agmatia-beacon/)
+[![NuGet](https://img.shields.io/nuget/v/Agmatia.Beacon?style=flat-square&label=nuget&labelColor=121214&color=2c2c32)](https://www.nuget.org/packages/Agmatia.Beacon)
+[![License](https://img.shields.io/github/license/agmatia-alliance/beacon?style=flat-square&label=license&labelColor=121214&color=202024)](LICENSE)
+
 ## Key Features
 
 - **Strict Opt-In & Transparency:** Disabled or strictly bounded by user consent; respects the `DO_NOT_TRACK=1` environment variable at the system level.

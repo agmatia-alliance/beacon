@@ -45,8 +45,60 @@ fn build_agent(timeout_ms: u64) -> ureq::Agent {
         .build()
 }
 
+#[cfg(feature = "http")]
+enum SendOutcome {
+    Delivered,
+    TransientFailure,
+    Rejected,
+}
+
+#[cfg(feature = "http")]
+fn post_json(agent: &ureq::Agent, endpoint: &str, compact_json: &str) -> SendOutcome {
+    match agent
+        .post(endpoint)
+        .set("Content-Type", "application/json")
+        .set(
+            "User-Agent",
+            &format!("AgmatiaBeacon/{}", env!("CARGO_PKG_VERSION")),
+        )
+        .send_string(compact_json)
+    {
+        Ok(_) => SendOutcome::Delivered,
+        Err(ureq::Error::Status(code, _)) if (400..500).contains(&code) => SendOutcome::Rejected,
+        Err(_) => SendOutcome::TransientFailure,
+    }
+}
+
+#[cfg(feature = "http")]
+fn replay_spool(app_name: &str, cfg: &TelemetryConfig, agent: &ureq::Agent) {
+    if !cfg.is_sending_allowed() || cfg.transport.endpoint.is_empty() {
+        return;
+    }
+
+    let pending = config::drain_spooled_batches(app_name);
+    if pending.is_empty() {
+        return;
+    }
+
+    let mut network_down = false;
+    for payload in pending {
+        if network_down {
+            config::write_spooled_batch(app_name, &payload);
+            continue;
+        }
+        match post_json(agent, &cfg.transport.endpoint, &payload) {
+            SendOutcome::Delivered | SendOutcome::Rejected => {}
+            SendOutcome::TransientFailure => {
+                network_down = true;
+                config::write_spooled_batch(app_name, &payload);
+            }
+        }
+    }
+}
+
 pub(crate) fn spawn_worker(
     app_name: String,
+    session_id: String,
     mut cfg: TelemetryConfig,
     inner: Arc<BeaconInner>,
 ) -> JoinHandle<()> {
@@ -59,6 +111,9 @@ pub(crate) fn spawn_worker(
 
             #[cfg(feature = "http")]
             let mut agent = build_agent(cfg.transport.timeout_ms);
+
+            #[cfg(feature = "http")]
+            replay_spool(&app_name, &cfg, &agent);
 
             loop {
                 let mut should_shutdown = false;
@@ -112,6 +167,12 @@ pub(crate) fn spawn_worker(
                                     agent = build_agent(fresh.transport.timeout_ms);
                                 }
                                 cfg = fresh;
+                                #[cfg(feature = "http")]
+                                if cfg.is_sending_allowed() {
+                                    replay_spool(&app_name, &cfg, &agent);
+                                } else {
+                                    config::clear_spool(&app_name);
+                                }
                             }
                         }
                         BeaconCommand::Shutdown => {
@@ -131,6 +192,7 @@ pub(crate) fn spawn_worker(
                 if time_to_flush {
                     flush_batch(
                         &app_name,
+                        &session_id,
                         &cfg,
                         cached_env.as_ref(),
                         &mut buffer,
@@ -152,6 +214,7 @@ pub(crate) fn spawn_worker(
 
 fn flush_batch(
     app_name: &str,
+    session_id: &str,
     cfg: &TelemetryConfig,
     cached_env: Option<&EnvironmentPayload>,
     buffer: &mut BatchBuffer,
@@ -159,6 +222,8 @@ fn flush_batch(
 ) {
     if !cfg.is_sending_allowed() {
         buffer.clear();
+        #[cfg(feature = "http")]
+        config::clear_spool(app_name);
         return;
     }
 
@@ -197,6 +262,7 @@ fn flush_batch(
         schema_version: 1,
         app_name: app_name.to_string(),
         anonymous_id: cfg.general.anonymous_id.clone(),
+        session_id: session_id.to_string(),
         sent_at_ms: now_ms(),
         environment,
         events,
@@ -205,20 +271,17 @@ fn flush_batch(
     };
 
     if let Ok(pretty_json) = serde_json::to_string_pretty(&batch) {
-        let _ = config::write_last_payload(app_name, &pretty_json);
+        config::write_last_payload(app_name, &pretty_json);
     }
 
     #[cfg(feature = "http")]
     if !cfg.transport.endpoint.is_empty()
         && let Ok(compact_json) = serde_json::to_string(&batch)
+        && matches!(
+            post_json(agent, &cfg.transport.endpoint, &compact_json),
+            SendOutcome::TransientFailure
+        )
     {
-        let _ = agent
-            .post(&cfg.transport.endpoint)
-            .set("Content-Type", "application/json")
-            .set(
-                "User-Agent",
-                &format!("AgmatiaBeacon/{}", env!("CARGO_PKG_VERSION")),
-            )
-            .send_string(&compact_json);
+        config::write_spooled_batch(app_name, &compact_json);
     }
 }
