@@ -99,94 +99,109 @@ jobs:
     permissions:
       id-token: write
     steps:
+      - name: Check if version already exists on PyPI
+        id: check
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" -A "agmatia-ci" "https://pypi.org/pypi/agmatia-beacon/${VERSION}/json")
+          if [ "$STATUS" = "200" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/download-artifact@v4
+        if: steps.check.outputs.exists != 'true'
         with:
           pattern: wheels-*
           path: dist
           merge-multiple: true
+
       - uses: pypa/gh-action-pypi-publish@release/v1
+        if: steps.check.outputs.exists != 'true'
+        with:
+          skip-existing: true
 
-  # build-dotnet-native:
-  #   name: Build native lib (${{ matrix.rid }})
-  #   runs-on: ${{ matrix.os }}
-  #   strategy:
-  #     fail-fast: false
-  #     matrix:
-  #       include:
-  #         - os: windows-latest
-  #           rust_target: x86_64-pc-windows-msvc
-  #           rid: win-x64
-  #           lib_file: agmatia_beacon.dll
-  #         - os: ubuntu-latest
-  #           rust_target: x86_64-unknown-linux-gnu
-  #           rid: linux-x64
-  #           lib_file: libagmatia_beacon.so
-  #         - os: macos-latest
-  #           rust_target: aarch64-apple-darwin
-  #           rid: osx-arm64
-  #           lib_file: libagmatia_beacon.dylib
-  #         - os: macos-latest
-  #           rust_target: x86_64-apple-darwin
-  #           rid: osx-x64
-  #           lib_file: libagmatia_beacon.dylib
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - uses: dtolnay/rust-toolchain@stable
-  #       with:
-  #         targets: ${{ matrix.rust_target }}
-  #     - run: cargo build --release -p beacon-ffi --target ${{ matrix.rust_target }}
-  #     - name: Stage native binary
-  #       shell: bash
-  #       run: |
-  #         mkdir -p staging/${{ matrix.rid }}/native
-  #         cp target/${{ matrix.rust_target }}/release/${{ matrix.lib_file }} staging/${{ matrix.rid }}/native/
-  #     - uses: actions/upload-artifact@v4
-  #       with:
-  #         name: native-${{ matrix.rid }}
-  #         path: staging/**
+  build-dotnet-native:
+    name: Build native lib (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            rid: win-x64
+            lib_file: agmatia_beacon.dll
+          - os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-gnu
+            rid: linux-x64
+            lib_file: libagmatia_beacon.so
+          - os: macos-latest
+            rust_target: aarch64-apple-darwin
+            rid: osx-arm64
+            lib_file: libagmatia_beacon.dylib
+          - os: macos-latest
+            rust_target: x86_64-apple-darwin
+            rid: osx-x64
+            lib_file: libagmatia_beacon.dylib
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+      - run: cargo build --release -p beacon-ffi --target ${{ matrix.rust_target }}
+      - name: Stage native binary
+        shell: bash
+        run: |
+          mkdir -p staging/${{ matrix.rid }}/native
+          cp target/${{ matrix.rust_target }}/release/${{ matrix.lib_file }} staging/${{ matrix.rid }}/native/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.rid }}
+          path: staging/**
 
-  # # Генерація C# коду, пакування .nupkg та публікація на NuGet
-  # publish-nuget:
-  #   name: Publish to NuGet
-  #   needs: [publish-crates, build-dotnet-native]
-  #   runs-on: ubuntu-latest
-  #   permissions:
-  #     id-token: write
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - uses: dtolnay/rust-toolchain@stable
-  #     - uses: actions/setup-dotnet@v4
-  #       with:
-  #         dotnet-version: "8.0.x"
+  publish-nuget:
+    name: Publish to NuGet
+    needs: [publish-crates, build-dotnet-native]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
 
-  #     - uses: actions/download-artifact@v4
-  #       with:
-  #         pattern: native-*
-  #         path: beacon-ffi/dotnet/runtimes
-  #         merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: beacon-ffi/dotnet/runtimes
+          merge-multiple: true
 
-  #     - name: Generate C# bindings via uniffi-bindgen-cs
-  #       run: |
-  #         cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.9.0+v0.28.3
-  #         mkdir -p beacon-ffi/dotnet/Generated
-  #         uniffi-bindgen-cs \
-  #           beacon-ffi/dotnet/runtimes/linux-x64/native/libagmatia_beacon.so \
-  #           --library \
-  #           --out-dir beacon-ffi/dotnet/Generated
+      - name: Generate C# bindings via uniffi-bindgen-cs
+        run: |
+          cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.9.0+v0.28.3
+          mkdir -p beacon-ffi/dotnet/Generated
+          uniffi-bindgen-cs \
+            beacon-ffi/dotnet/runtimes/linux-x64/native/libagmatia_beacon.so \
+            --library \
+            --out-dir beacon-ffi/dotnet/Generated
 
-  #     - uses: NuGet/login@v1
-  #       id: nuget-auth
-  #       with:
-  #         user: andrewmurha
+      - uses: NuGet/login@v1
+        id: nuget-auth
+        with:
+          user: andrewmurha
 
-  #     - name: Pack and Push NuGet
-  #       run: |
-  #         VERSION="${GITHUB_REF_NAME#v}"
-  #         dotnet pack beacon-ffi/dotnet/Agmatia.Beacon.csproj \
-  #           -c Release \
-  #           -p:Version="$VERSION" \
-  #           -o nupkg
-  #         dotnet nuget push "nupkg/*.nupkg" \
-  #           --api-key "${{ steps.nuget-auth.outputs.NUGET_API_KEY }}" \
-  #           --source https://api.nuget.org/v3/index.json \
-  #           --skip-duplicate
+      - name: Pack and Push NuGet
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          dotnet pack beacon-ffi/dotnet/Agmatia.Beacon.csproj \
+            -c Release \
+            -p:Version="$VERSION" \
+            -o nupkg
+          dotnet nuget push "nupkg/*.nupkg" \
+            --api-key "${{ steps.nuget-auth.outputs.NUGET_API_KEY }}" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
