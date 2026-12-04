@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <PackageId>Agmatia.Beacon</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>Andriy Murha</Authors>
+    <Company>Agmatia Alliance</Company>
+    <Description>Lightweight, privacy-first telemetry and crash-reporting bindings for .NET</Description>
+    <PackageLicenseExpression>MIT OR Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://agmatia.org</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/agmatia-alliance/beacon</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="\" />
+    <Compile Include="Generated/**/*.cs" />
+    <None Include="runtimes/**/*" Pack="true" PackagePath="runtimes" />
+  </ItemGroup>
+</Project>
