@@ -11,6 +11,9 @@
 *.dylib
 *.a
 
+**/*/Cargo.lock
+Cargo.lock
+
 # Python / Maturin
 .venv/
 __pycache__/

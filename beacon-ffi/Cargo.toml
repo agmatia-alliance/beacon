@@ -15,7 +15,7 @@ path = "src/bin/uniffi-bindgen.rs"
 
 [features]
 default = ["stock-ui"]
-stock-ui = ["beacon-framework/stock-ui"]
+stock-ui = ["agmatia-beacon/stock-ui"]
 
 [dependencies]
 agmatia-beacon = { path = "../beacon-framework" }
