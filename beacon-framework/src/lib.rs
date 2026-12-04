@@ -1,3 +1,23 @@
+//! # Agmatia Beacon
+//!
+//! Lightweight, privacy-first telemetry and sanitized crash-reporting framework.
+//!
+//! ## Example
+//!
+//! ```no_run
+//! use agmatia_beacon::{BeaconClient, BeaconOptions};
+//! use std::borrow::Cow;
+//!
+//! let beacon = BeaconClient::init(BeaconOptions {
+//!     app_name: Cow::Borrowed("my-app"),
+//!     app_version: Cow::Borrowed("0.1.0"),
+//!     custom_endpoint: None,
+//! });
+//!
+//! beacon.record_event("session", "started");
+//! beacon.record_metric("startup_ms", 18.4);
+//! ```
+
 pub mod config;
 mod crash;
 mod models;

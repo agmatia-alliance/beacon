@@ -3,6 +3,7 @@ name = "beacon-ffi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [lib]
 name = "agmatia_beacon"
@@ -17,7 +18,7 @@ default = ["stock-ui"]
 stock-ui = ["beacon-framework/stock-ui"]
 
 [dependencies]
-beacon-framework = { path = "../beacon-framework" }
+agmatia-beacon = { path = "../beacon-framework" }
 uniffi = { version = "0.28", features = ["cli"] }
 thiserror = "2.0"
 
