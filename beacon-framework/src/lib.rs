@@ -126,6 +126,13 @@ impl BeaconClient {
         }
     }
 
+    #[inline]
+    pub fn flush(&self) {
+        if self.inner.active.load(Ordering::Relaxed) {
+            let _ = self.inner.queue.push(BeaconCommand::Flush);
+        }
+    }
+
     pub fn settings(&self) -> io::Result<TelemetrySettingsView> {
         config::read_settings_view(&self.app_name)
     }
@@ -160,7 +167,7 @@ impl BeaconClient {
         }
         #[cfg(not(feature = "stock-ui"))]
         {
-            Err("Бібліотеку зібрано без фічі stock-ui".to_string())
+            Err("Library was build without stock-ui feature".to_string())
         }
     }
 }

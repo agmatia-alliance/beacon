@@ -53,5 +53,13 @@ fn sanitize_path(input: &str) -> String {
     if let Some(home) = dirs::home_dir().and_then(|p| p.to_str().map(str::to_owned)) {
         out = out.replace(&home, "~");
     }
+    for var in ["USERNAME", "USER"] {
+        if let Ok(user) = std::env::var(var)
+            && user.len() >= 2
+        {
+            out = out.replace(&format!("\\{user}\\"), "\\<user>\\");
+            out = out.replace(&format!("/{user}/"), "/<user>/");
+        }
+    }
     out
 }

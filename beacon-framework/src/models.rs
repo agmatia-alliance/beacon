@@ -18,6 +18,7 @@ pub(crate) enum BeaconCommand {
         timestamp_ms: u64,
     },
     Crash(CrashRecord),
+    Flush,
     ReloadConfig,
     Shutdown,
 }
@@ -30,7 +31,7 @@ pub(crate) struct CrashRecord {
     pub backtrace: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct EnvironmentPayload {
     pub app_version: String,
     pub os: String,

@@ -5,7 +5,8 @@ use std::io;
 use std::path::PathBuf;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TelemetryConfig {
     pub general: GeneralConfig,
     pub collection: CollectionConfig,
@@ -13,20 +14,43 @@ pub struct TelemetryConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GeneralConfig {
     pub enabled: bool,
     pub respect_do_not_track: bool,
     pub anonymous_id: String,
 }
 
+impl Default for GeneralConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            respect_do_not_track: true,
+            anonymous_id: Uuid::new_v4().to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CollectionConfig {
     pub crash_reports: bool,
     pub environment: bool,
     pub metrics: bool,
 }
 
+impl Default for CollectionConfig {
+    fn default() -> Self {
+        Self {
+            crash_reports: true,
+            environment: true,
+            metrics: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TransportConfig {
     pub endpoint: String,
     pub timeout_ms: u64,
@@ -34,25 +58,13 @@ pub struct TransportConfig {
     pub max_batch_size: usize,
 }
 
-impl Default for TelemetryConfig {
+impl Default for TransportConfig {
     fn default() -> Self {
         Self {
-            general: GeneralConfig {
-                enabled: false,
-                respect_do_not_track: true,
-                anonymous_id: Uuid::new_v4().to_string(),
-            },
-            collection: CollectionConfig {
-                crash_reports: true,
-                environment: true,
-                metrics: true,
-            },
-            transport: TransportConfig {
-                endpoint: "https://telemetry.agmatia.org/v1/ingest".to_string(),
-                timeout_ms: 1500,
-                flush_interval_secs: 20,
-                max_batch_size: 50,
-            },
+            endpoint: "https://telemetry.agmatia.org/v1/ingest".to_string(),
+            timeout_ms: 1500,
+            flush_interval_secs: 20,
+            max_batch_size: 50,
         }
     }
 }

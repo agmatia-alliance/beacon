@@ -222,7 +222,7 @@ fn apply_windows_titlebar_color(cc: &eframe::CreationContext<'_>, color: Color32
 
     if let RawWindowHandle::Win32(win32) = handle.as_raw() {
         let hwnd = win32.hwnd.get();
-        // Win32 COLORREF використовує формат 0x00BBGGRR
+        // Win32 COLORREF 0x00BBGGRR format
         let colorref: u32 =
             (u32::from(color.b()) << 16) | (u32::from(color.g()) << 8) | u32::from(color.r());
 

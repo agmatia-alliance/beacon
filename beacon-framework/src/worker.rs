@@ -7,13 +7,10 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const MAX_BATCH_SIZE: usize = 32;
-const FLUSH_INTERVAL: Duration = Duration::from_secs(15);
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 struct BatchBuffer {
-    environment: Option<EnvironmentPayload>,
     events: Vec<EventPayload>,
     metrics: Vec<MetricPayload>,
     crashes: Vec<CrashRecord>,
@@ -21,10 +18,7 @@ struct BatchBuffer {
 
 impl BatchBuffer {
     fn total_items(&self) -> usize {
-        self.events.len()
-            + self.metrics.len()
-            + self.crashes.len()
-            + usize::from(self.environment.is_some())
+        self.events.len() + self.metrics.len() + self.crashes.len()
     }
 
     fn is_empty(&self) -> bool {
@@ -36,11 +30,19 @@ impl BatchBuffer {
     }
 
     fn clear(&mut self) {
-        self.environment = None;
         self.events.clear();
         self.metrics.clear();
         self.crashes.clear();
     }
+}
+
+#[cfg(feature = "http")]
+fn build_agent(timeout_ms: u64) -> ureq::Agent {
+    let req_timeout = Duration::from_millis(timeout_ms.max(500));
+    ureq::AgentBuilder::new()
+        .timeout_connect(req_timeout)
+        .timeout(req_timeout)
+        .build()
 }
 
 pub(crate) fn spawn_worker(
@@ -52,16 +54,15 @@ pub(crate) fn spawn_worker(
         .name(format!("beacon-worker-{app_name}"))
         .spawn(move || {
             let mut buffer = BatchBuffer::default();
+            let mut cached_env: Option<EnvironmentPayload> = None;
             let mut last_flush = Instant::now();
 
             #[cfg(feature = "http")]
-            let agent = ureq::AgentBuilder::new()
-                .timeout_connect(Duration::from_secs(5))
-                .timeout(Duration::from_secs(10))
-                .build();
+            let mut agent = build_agent(cfg.transport.timeout_ms);
 
             loop {
                 let mut should_shutdown = false;
+                let mut force_flush = false;
 
                 while let Some(cmd) = inner.queue.pop() {
                     match cmd {
@@ -70,7 +71,7 @@ pub(crate) fn spawn_worker(
                             os,
                             arch,
                         } => {
-                            buffer.environment = Some(EnvironmentPayload {
+                            cached_env = Some(EnvironmentPayload {
                                 app_version,
                                 os: os.to_string(),
                                 arch: arch.to_string(),
@@ -101,8 +102,15 @@ pub(crate) fn spawn_worker(
                         BeaconCommand::Crash(record) => {
                             buffer.crashes.push(record);
                         }
+                        BeaconCommand::Flush => {
+                            force_flush = true;
+                        }
                         BeaconCommand::ReloadConfig => {
                             if let Ok(fresh) = TelemetryConfig::load_or_create(&app_name) {
+                                #[cfg(feature = "http")]
+                                if fresh.transport.timeout_ms != cfg.transport.timeout_ms {
+                                    agent = build_agent(fresh.transport.timeout_ms);
+                                }
                                 cfg = fresh;
                             }
                         }
@@ -112,15 +120,19 @@ pub(crate) fn spawn_worker(
                     }
                 }
 
-                let time_to_flush = buffer.total_items() >= MAX_BATCH_SIZE
+                let max_batch = cfg.transport.max_batch_size.max(1);
+                let flush_interval = Duration::from_secs(cfg.transport.flush_interval_secs.max(1));
+
+                let time_to_flush = buffer.total_items() >= max_batch
                     || buffer.has_urgent_data()
-                    || (!buffer.is_empty() && last_flush.elapsed() >= FLUSH_INTERVAL)
+                    || (!buffer.is_empty() && (force_flush || last_flush.elapsed() >= flush_interval))
                     || (should_shutdown && !buffer.is_empty());
 
                 if time_to_flush {
                     flush_batch(
                         &app_name,
                         &cfg,
+                        cached_env.as_ref(),
                         &mut buffer,
                         #[cfg(feature = "http")]
                         &agent,
@@ -141,6 +153,7 @@ pub(crate) fn spawn_worker(
 fn flush_batch(
     app_name: &str,
     cfg: &TelemetryConfig,
+    cached_env: Option<&EnvironmentPayload>,
     buffer: &mut BatchBuffer,
     #[cfg(feature = "http")] agent: &ureq::Agent,
 ) {
@@ -150,9 +163,8 @@ fn flush_batch(
     }
 
     let environment = if cfg.collection.environment {
-        buffer.environment.take()
+        cached_env.cloned()
     } else {
-        buffer.environment = None;
         None
     };
 
@@ -177,7 +189,7 @@ fn flush_batch(
         Vec::new()
     };
 
-    if environment.is_none() && events.is_empty() && metrics.is_empty() && crashes.is_empty() {
+    if events.is_empty() && metrics.is_empty() && crashes.is_empty() {
         return;
     }
 
@@ -203,7 +215,10 @@ fn flush_batch(
         let _ = agent
             .post(&cfg.transport.endpoint)
             .set("Content-Type", "application/json")
-            .set("User-Agent", &format!("AgmatiaBeacon/{}", env!("CARGO_PKG_VERSION")))
+            .set(
+                "User-Agent",
+                &format!("AgmatiaBeacon/{}", env!("CARGO_PKG_VERSION")),
+            )
             .send_string(&compact_json);
     }
 }
