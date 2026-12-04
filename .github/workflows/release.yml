@@ -9,20 +9,40 @@ permissions:
   contents: read
 
 jobs:
+  # 1. Публікація основного Rust-крейту на crates.io (ідемпотентно)
   publish-crates:
     name: Publish to crates.io
     runs-on: ubuntu-latest
     permissions:
       id-token: write
     steps:
+      - name: Check if version already exists on crates.io
+        id: check
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" -A "agmatia-ci" "https://crates.io/api/v1/crates/agmatia-beacon/${VERSION}")
+          if [ "$STATUS" = "200" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.check.outputs.exists != 'true'
+
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.check.outputs.exists != 'true'
+
       - uses: rust-lang/crates-io-auth-action@v1
         id: auth
+        if: steps.check.outputs.exists != 'true'
+
       - run: cargo publish -p agmatia-beacon
+        if: steps.check.outputs.exists != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
+  # 2. Збірка Python wheels під Linux (у manylinux контейнері), Windows та macOS
   build-wheels:
     name: Build wheels (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -32,13 +52,13 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64
-            args: --manylinux 2_28
+            manylinux: "2_28"
           - os: windows-latest
             target: x64
-            args: ""
+            manylinux: ""
           - os: macos-latest
             target: universal2
-            args: --universal2
+            manylinux: ""
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -48,12 +68,14 @@ jobs:
         with:
           working-directory: beacon-ffi
           target: ${{ matrix.target }}
-          args: --release --out dist ${{ matrix.args }}
+          manylinux: ${{ matrix.manylinux }}
+          args: --release --out dist
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-${{ matrix.os }}
           path: beacon-ffi/dist/*.whl
 
+  # Збірка source distribution (sdist) для PyPI
   build-sdist:
     name: Build sdist
     runs-on: ubuntu-latest
@@ -69,6 +91,7 @@ jobs:
           name: wheels-sdist
           path: beacon-ffi/dist/*.tar.gz
 
+  # Публікація зібраних wheels + sdist на PyPI
   publish-pypi:
     name: Publish to PyPI
     needs: [publish-crates, build-wheels, build-sdist]
@@ -84,6 +107,7 @@ jobs:
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@release/v1
 
+  # 3. Збірка нативних бібліотек для NuGet (lib.name = agmatia_beacon)
   build-dotnet-native:
     name: Build native lib (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
@@ -94,19 +118,19 @@ jobs:
           - os: windows-latest
             rust_target: x86_64-pc-windows-msvc
             rid: win-x64
-            lib_file: beacon_ffi.dll
+            lib_file: agmatia_beacon.dll
           - os: ubuntu-latest
             rust_target: x86_64-unknown-linux-gnu
             rid: linux-x64
-            lib_file: libbeacon_ffi.so
+            lib_file: libagmatia_beacon.so
           - os: macos-latest
             rust_target: aarch64-apple-darwin
             rid: osx-arm64
-            lib_file: libbeacon_ffi.dylib
+            lib_file: libagmatia_beacon.dylib
           - os: macos-latest
             rust_target: x86_64-apple-darwin
             rid: osx-x64
-            lib_file: libbeacon_ffi.dylib
+            lib_file: libagmatia_beacon.dylib
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -123,6 +147,7 @@ jobs:
           name: native-${{ matrix.rid }}
           path: staging/**
 
+  # Генерація C# коду, пакування .nupkg та публікація на NuGet
   publish-nuget:
     name: Publish to NuGet
     needs: [publish-crates, build-dotnet-native]
@@ -147,7 +172,7 @@ jobs:
           cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.9.0+v0.28.3
           mkdir -p beacon-ffi/dotnet/Generated
           uniffi-bindgen-cs \
-            beacon-ffi/dotnet/runtimes/linux-x64/native/libbeacon_ffi.so \
+            beacon-ffi/dotnet/runtimes/linux-x64/native/libagmatia_beacon.so \
             --library \
             --out-dir beacon-ffi/dotnet/Generated
 
