@@ -44,7 +44,7 @@ jobs:
 
   # 2. Збірка Python wheels під Linux (у manylinux контейнері), Windows та macOS
   build-wheels:
-    name: Build wheels (${{ matrix.os }})
+    name: Build wheels (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -57,7 +57,10 @@ jobs:
             target: x64
             manylinux: ""
           - os: macos-latest
-            target: universal2
+            target: aarch64-apple-darwin
+            manylinux: ""
+          - os: macos-latest
+            target: x86_64-apple-darwin
             manylinux: ""
     steps:
       - uses: actions/checkout@v4
@@ -72,7 +75,7 @@ jobs:
           args: --release --out dist
       - uses: actions/upload-artifact@v4
         with:
-          name: wheels-${{ matrix.os }}
+          name: wheels-${{ matrix.target }}
           path: beacon-ffi/dist/*.whl
 
   # Збірка source distribution (sdist) для PyPI
